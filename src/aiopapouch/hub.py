@@ -90,7 +90,7 @@ class Hub[DeviceT: PapouchDevice[Any]](ABC):
         fresh_data = {}
 
         for device, data in zip(self.devices, results):
-            if isinstance(data, Exception):
+            if isinstance(data, DeviceError):
                 _LOGGER.warning(
                     "Failed to get fresh data from device %s: %s",
                     device.conf.context,
@@ -98,7 +98,7 @@ class Hub[DeviceT: PapouchDevice[Any]](ABC):
                 )
                 continue
 
-            key = device.conf.context
+            key = device.conf.identifier
             fresh_data[key] = data
 
         return fresh_data
@@ -129,7 +129,8 @@ class Hub[DeviceT: PapouchDevice[Any]](ABC):
         results = await asyncio.gather(*tasks)
 
         return {
-            device.conf.context: result for device, result in zip(self.devices, results)
+            device.conf.identifier: result
+            for device, result in zip(self.devices, results)
         }
 
     async def restart_all_devices(self) -> None:
@@ -192,7 +193,7 @@ class SerialHub(Hub[PapouchSerialDevice]):
         fresh_data = {}
         for device in self.devices:
             try:
-                fresh_data[device.conf.context] = await device.get_fresh_data()
+                fresh_data[device.conf.identifier] = await device.get_fresh_data()
             except DeviceConnectionError:
                 _LOGGER.warning("Unable to fetch from '%s'", device.conf.context)
 

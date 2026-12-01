@@ -218,16 +218,20 @@ class PapagoETH(PapouchNetworkDevice, ABC):
         bin_val = require_attr(element, "bin", f"input {item_id}", self.conf.context)
         parsed_data["input"][item_id] = bin_val == "1"
 
-        val_str = require_attr(element, "val", f"counter {item_id}", self.conf.context)
+        # e.g. in 5HDI 1 DO val is not present if the counter has no mode setted
+        val = element.attrib.get("val")
         semantic_key = self._generate_semantic_key(self.PULSES, item_id)
 
-        if val_str is not None:
+        if val is not None:
             try:
-                parts = val_str.split()
+                parts = val.split()
                 clean_val = parts[0]
                 parsed_data["counter"][semantic_key] = float(clean_val)
+                return
             except ValueError, IndexError:
-                parsed_data["counter"][semantic_key] = None
+                pass
+
+        parsed_data["counter"][semantic_key] = None
 
     async def _parse_dout_element(
         self, element: ET.Element, parsed_data: dict[str, dict[str, Any]]
@@ -254,12 +258,10 @@ class PapagoETH(PapouchNetworkDevice, ABC):
             sensor_name = self.conf.sensors.get(item_id, {}).get(
                 "name", f"Sensor {item_id}"
             )
-            buttons.append(
-                {
-                    "cmd": f"set_sensor_{item_id}",
-                    "name": sensor_name,
-                }
-            )
+            buttons.append({
+                "cmd": f"set_sensor_{item_id}",
+                "name": sensor_name,
+            })
         return buttons
 
     @override
@@ -277,28 +279,26 @@ class PapagoETH(PapouchNetworkDevice, ABC):
     def get_supported_numbers(self) -> list[dict[str, Any]]:
         result = []
         for item_id, input_data in self.conf.inputs.items():
-            result.extend(
-                [
-                    {
-                        "item_id": item_id,
-                        "category": "decrease_counter",
-                        "type": "counter",
-                        "name": input_data.name,
-                        "min_value": 0,
-                        "max_value": (2**self.conf.size_counter_bits) - 1,
-                        "step": 10 ** (-int(input_data.decimal_count)),
-                    },
-                    {
-                        "item_id": str(item_id),
-                        "category": "set_counter",
-                        "type": "counter",
-                        "name": input_data.name,
-                        "min_value": 0,
-                        "max_value": (2**self.conf.size_counter_bits) - 1,
-                        "step": 10 ** (-int(input_data.decimal_count)),
-                    },
-                ]
-            )
+            result.extend([
+                {
+                    "item_id": item_id,
+                    "category": "decrease_counter",
+                    "type": "counter",
+                    "name": input_data.name,
+                    "min_value": 0,
+                    "max_value": (2**self.conf.size_counter_bits) - 1,
+                    "step": 10 ** (-int(input_data.decimal_count)),
+                },
+                {
+                    "item_id": str(item_id),
+                    "category": "set_counter",
+                    "type": "counter",
+                    "name": input_data.name,
+                    "min_value": 0,
+                    "max_value": (2**self.conf.size_counter_bits) - 1,
+                    "step": 10 ** (-int(input_data.decimal_count)),
+                },
+            ])
         return result
 
     @override
@@ -306,17 +306,15 @@ class PapagoETH(PapouchNetworkDevice, ABC):
         sensors = []
 
         for item_id, item_data in self.conf.inputs.items():
-            sensors.append(
-                {
-                    "item_id": item_id,
-                    "value_key": self._generate_semantic_key(self.PULSES, item_id),
-                    "type": "counter",
-                    "data_type": "counter",
-                    "name": item_data.name,
-                    "use_custom_name": True,
-                    "unit": item_data.unit,
-                }
-            )
+            sensors.append({
+                "item_id": item_id,
+                "value_key": self._generate_semantic_key(self.PULSES, item_id),
+                "type": "counter",
+                "data_type": "counter",
+                "name": item_data.name,
+                "use_custom_name": True,
+                "unit": item_data.unit,
+            })
 
         for sensor_data in self.conf.sensors.values():
             sensor_name = sensor_data["name"]
@@ -345,16 +343,14 @@ class PapagoETH(PapouchNetworkDevice, ABC):
                         final_name = f"{sensor_name} Daily"
                         data_type = "precipitation_intensity"
 
-                sensors.append(
-                    {
-                        "item_id": sub_id,
-                        "value_key": semantic_key,
-                        "type": "sensor",
-                        "data_type": data_type,
-                        "name": final_name,
-                        "unit": unit_str,
-                    }
-                )
+                sensors.append({
+                    "item_id": sub_id,
+                    "value_key": semantic_key,
+                    "type": "sensor",
+                    "data_type": data_type,
+                    "name": final_name,
+                    "unit": unit_str,
+                })
 
         return sensors
 
@@ -375,24 +371,20 @@ class PapagoETH(PapouchNetworkDevice, ABC):
             sensor_name = self.conf.sensors.get(item_id, {}).get(
                 "name", f"Sensor {item_id}"
             )
-            selects.append(
-                {
-                    "item_id": item_id,
-                    "category": "sensor_type",
-                    "name": sensor_name,
-                    "options": self.SENSOR_TYPES,
-                }
-            )
+            selects.append({
+                "item_id": item_id,
+                "category": "sensor_type",
+                "name": sensor_name,
+                "options": self.SENSOR_TYPES,
+            })
 
         for item_id, input_data in self.conf.inputs.items():
-            selects.append(
-                {
-                    "item_id": str(int(item_id) + self.INPUT_ID_INCREMENT),
-                    "category": "counter_mode",
-                    "name": input_data.name,
-                    "options": self.COUNTER_MODES,
-                }
-            )
+            selects.append({
+                "item_id": str(int(item_id) + self.INPUT_ID_INCREMENT),
+                "category": "counter_mode",
+                "name": input_data.name,
+                "options": self.COUNTER_MODES,
+            })
         return selects
 
     @override
@@ -923,12 +915,10 @@ class PapagoETH_METEO(PapagoETH):
             sensor_name = self.conf.sensors.get(item_id, {}).get(
                 "name", f"Sensor {item_id}"
             )
-            buttons.append(
-                {
-                    "cmd": f"set_sensor_{item_id}",
-                    "name": sensor_name,
-                }
-            )
+            buttons.append({
+                "cmd": f"set_sensor_{item_id}",
+                "name": sensor_name,
+            })
         return buttons
 
     @override
@@ -941,16 +931,14 @@ class PapagoETH_METEO(PapagoETH):
             options_dict = (
                 self.SENSOR_TYPES_C if item_id == "3" else self.SENSOR_TYPES_AB
             )
-            selects.append(
-                {
-                    "item_id": item_id,
-                    "category": "sensor_type_meteo_c"
-                    if item_id == "3"
-                    else "sensor_type_meteo_ab",
-                    "name": sensor_name,
-                    "options": list(options_dict.values()),
-                }
-            )
+            selects.append({
+                "item_id": item_id,
+                "category": "sensor_type_meteo_c"
+                if item_id == "3"
+                else "sensor_type_meteo_ab",
+                "name": sensor_name,
+                "options": list(options_dict.values()),
+            })
         return selects
 
     @override

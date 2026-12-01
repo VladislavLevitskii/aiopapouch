@@ -2,6 +2,7 @@
 
 """Tests for Papouch device hubs."""
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -114,12 +115,12 @@ async def test_base_hub_batch_operations(base_hub):
     await base_hub.add_device(device_bad)
 
     data = await base_hub.get_fresh_data()
-    assert "ctx_good" in data
-    assert "ctx_bad" not in data
+    assert "sn1" in data
+    assert "sn2" not in data
 
     health = await base_hub.check_health()
-    assert health["ctx_good"] is True
-    assert health["ctx_bad"] is False
+    assert health["sn1"] is True
+    assert health["sn2"] is False
 
     await base_hub.restart_all_devices()
 
@@ -205,6 +206,7 @@ async def test_serial_hub_remove_and_get_by_address(serial_hub):
 @patch("aiopapouch.hub.create_serial_device")
 async def test_serial_hub_create_by_sn(mock_create, mock_assign, serial_hub):
     """Test address assignment logic via serial number."""
+
     mock_assign.return_value = (5, "NewDevice")
     mock_create.return_value = MockDevice(address=5)
 
@@ -230,6 +232,7 @@ async def test_serial_hub_create_by_sn(mock_create, mock_assign, serial_hub):
 @pytest.mark.asyncio
 async def test_serial_hub_get_fresh_data(serial_hub):
     """Test serial fresh data does not use asyncio.gather due to lock."""
+
     device = MockDevice("sn", "ctx")
     await serial_hub.add_device(device)
 
@@ -277,6 +280,21 @@ async def test_network_hub_discover_devices(
 
     await network_hub.discover_and_add_all_devices()
     assert mock_create_add.call_count == 2
+
+
+@pytest.mark.asyncio
+@patch("aiopapouch.hub.async_discover_papouch_devices")
+@patch.object(NetworkHub, "create_and_add_device")
+async def test_network_hub_discover_devices_raises_cancelled_error(
+    mock_create_add, mock_discover, network_hub
+):
+    """Test network discovery raises asyncio.CancelledError."""
+
+    mock_discover.return_value = ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
+    mock_create_add.side_effect = asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await network_hub.discover_and_add_all_devices()
 
 
 @pytest.mark.asyncio
