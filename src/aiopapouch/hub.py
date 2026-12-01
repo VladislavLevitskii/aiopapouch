@@ -18,7 +18,7 @@ from .devices import (
 )
 from .devices.base import PapouchDevice
 from .discovery import async_discover_papouch_devices
-from .exceptions import DeviceConnectionError, DeviceLogicError
+from .exceptions import DeviceConnectionError, DeviceError, DeviceLogicError
 from .utils import assign_next_available_address, get_device_details
 
 _LOGGER = logging.getLogger(__name__)
@@ -198,28 +198,33 @@ class SerialHub(Hub[PapouchSerialDevice]):
 
         return fresh_data
 
-    async def create_and_add_device(self, address: int) -> None:
+    async def create_and_add_device(self, address: int) -> PapouchSerialDevice:
         """Create a new device over serial and add it to the hub.
 
         Raise DeviceLogicError if the device couldn't be created.
+
+        Return created device.
         """
 
         if device := await create_serial_device(self.client, address):
             self._devices.append(device)
-            return
+            return device
         raise DeviceLogicError(f"Unable to create device with address: {address}.")
 
-    async def discover_and_add_single_device(self) -> None:
+    async def discover_and_add_single_device(self) -> PapouchSerialDevice:
         """Create a new device over serial and add it to the hub.
 
-        Raise DeviceLogicError if the device couldn't be created.
+        Raise DeviceLogicError if the device couldn't be created
+        or if the device is already in the hub.
 
         Raise DeviceConnectionError if there are more devices on the bus (or None).
             - note that it is UB and sometimes it will work sometimes it won't.
+
+        Return discovered device.
         """
 
         try:
-            _, serial_number, address = await get_device_details(
+            _, _, address = await get_device_details(
                 self.client, SERIAL_BROADCAST_ADDRESS
             )
         except DeviceConnectionError as err:
@@ -229,28 +234,36 @@ class SerialHub(Hub[PapouchSerialDevice]):
             ) from err
 
         if address in self.used_addresses:
-            device = self.get_device_by_identifier(serial_number)
+            device = self.get_device_by_address(address)
             raise DeviceLogicError(
                 f"Device: {device.conf.context} is already in the hub."
             )
 
-        await self.create_and_add_device(address)
+        return await self.create_and_add_device(address)
 
-    def remove_device_by_address(self, address: int) -> None:
+    def remove_device_by_address(self, address: int) -> PapouchSerialDevice:
         """
         Remove the device from the hub using its address,
         raise DeviceLogicError when missing.
+
+        Return removed device.
         """
 
         for device in self.devices:
             if device.conf.address == address:
                 self.devices.remove(device)
-                return
+                return device
 
         raise DeviceLogicError(f"Device with {address} is not in the hub.")
 
-    async def create_device_by_serial_number(self, serial_number: str) -> None:
-        """Assign a new address to the device and add it to the hub."""
+    async def create_device_by_serial_number(
+        self, serial_number: str
+    ) -> PapouchSerialDevice:
+        """
+        Assign a new address to the device and add it to the hub.
+
+        Return created device.
+        """
 
         new_address, device_name = await assign_next_available_address(
             self.client, self.used_addresses, serial_number
@@ -269,7 +282,7 @@ class SerialHub(Hub[PapouchSerialDevice]):
         if new_address is None:
             raise DeviceLogicError("Unreachable code.")
 
-        await self.create_and_add_device(new_address)
+        return await self.create_and_add_device(new_address)
 
     def get_device_by_address(self, address: int) -> PapouchSerialDevice:
         """
@@ -307,10 +320,12 @@ class NetworkHub(Hub[PapouchNetworkDevice]):
 
     async def create_and_add_device(
         self, ip_address: str, password: str = "", web_port: int = 80
-    ) -> None:
+    ) -> PapouchNetworkDevice:
         """Create a new device over network and add it to the hub.
 
         Raise DeviceLogicError if the device couldn't be created.
+
+        Return created device.
         """
 
         client = PapouchHTTPClient(
@@ -322,16 +337,18 @@ class NetworkHub(Hub[PapouchNetworkDevice]):
 
         if device := await create_network_device(client):
             self._devices.append(device)
-            return
+            return device
 
         raise DeviceLogicError(f"Unable to create network device at IP: {ip_address}.")
 
-    async def discover_and_add_all_devices(self) -> None:
+    async def discover_and_add_all_devices(self) -> list[PapouchNetworkDevice]:
         """
         Add to the hub all supported devices that are in the network.
 
         Note that if the device has password or its web port isn't 80,
         this method will ignore this device.
+
+        Return list of added devices.
         """
 
         supported_devices = await async_discover_papouch_devices(
@@ -345,22 +362,31 @@ class NetworkHub(Hub[PapouchNetworkDevice]):
 
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
+        added_devices: list[PapouchNetworkDevice] = []
         for ip, result in zip(available_device_ips, results):
-            if isinstance(result, DeviceConnectionError):
+            if isinstance(result, DeviceError):
                 _LOGGER.warning(
                     "Failed to auto-add discovered device at %s: %s", ip, result
                 )
+            elif isinstance(result, BaseException):
+                raise result
+            else:
+                added_devices.append(result)
 
-    def remove_device_by_ip(self, ip_address: str) -> None:
+        return added_devices
+
+    def remove_device_by_ip(self, ip_address: str) -> PapouchNetworkDevice:
         """
         Remove the device from the hub using its IP,
         raise DeviceLogicError when missing.
+
+        Return removed device.
         """
 
         for device in self.devices:
             if device.api_client.ip_address == ip_address:
                 self.devices.remove(device)
-                return
+                return device
 
         raise DeviceLogicError(f"Device with IP {ip_address} is not in the hub.")
 
@@ -407,6 +433,11 @@ class NetworkSpinelHub(Hub[PapouchSerialDevice]):
     async def add_device(self, device: PapouchSerialDevice) -> None:
         """Add device to the hub and open its TCP connection"""
 
+        if device in self.devices:
+            raise DeviceLogicError(
+                f"Device {device.conf.context} is already in the hub."
+            )
+
         try:
             await device.api_client.open()
         except SpinelTransportError as err:
@@ -414,15 +445,19 @@ class NetworkSpinelHub(Hub[PapouchSerialDevice]):
                 f"Unable to create port for {device.conf.context}"
             ) from err
 
-        if device not in self.devices:
-            self._devices.append(device)
-        else:
-            raise DeviceLogicError(
-                f"Device {device.conf.context} is already in the hub."
-            )
+        self._devices.append(device)
 
-    async def create_and_add_device(self, ip_address: str, port: int = 10001) -> None:
-        """Create a new Spinel TCP device and add it to the hub."""
+    async def create_and_add_device(
+        self, ip_address: str, port: int = 10001
+    ) -> PapouchSerialDevice:
+        """
+        Open port, create a new Spinel TCP device and add it to the hub.
+
+        Raise DeviceConnectionError if unable to open port.
+        Raise DeviceLogicError if unable to create the device.
+
+        Return created device.
+        """
         transport = TcpTransport(ip_address, port)
         client = PapouchSerialClient(transport)
 
@@ -445,6 +480,7 @@ class NetworkSpinelHub(Hub[PapouchSerialDevice]):
 
             device.conf.host = ip_address
             self._devices.append(device)
+            return device
 
         except DeviceLogicError, DeviceConnectionError:
             await client.close()
@@ -471,7 +507,7 @@ class NetworkSpinelHub(Hub[PapouchSerialDevice]):
         for device in list(self.devices):
             try:
                 await device.api_client.close()
-            except (DeviceConnectionError, SpinelTransportError) as err:
+            except DeviceConnectionError as err:
                 _LOGGER.warning(
                     "Unable to close port for %s: %s", device.conf.context, err
                 )
