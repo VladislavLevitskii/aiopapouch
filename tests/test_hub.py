@@ -405,7 +405,7 @@ async def test_spinel_hub_remove_all(spinel_hub):
     device1 = MockDevice("sn1", "ctx1", host="10.0.0.1")
     device2 = MockDevice("sn2", "ctx2", host="10.0.0.2")
 
-    device2.api_client.close.side_effect = SpinelTransportError()
+    device2.api_client.close.side_effect = DeviceConnectionError()
 
     await spinel_hub.add_device(device1)
     await spinel_hub.add_device(device2)
