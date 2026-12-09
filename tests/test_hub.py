@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pap_spinel import SpinelTransportError
 
+from aiopapouch.discovery import DiscoveredDevice
 from aiopapouch.exceptions import DeviceConnectionError, DeviceLogicError
 from aiopapouch.hub import Hub, NetworkHub, NetworkSpinelHub, SerialHub
 
@@ -75,14 +76,12 @@ async def test_base_hub_add_remove(base_hub):
 
     assert len(base_hub) == device_count
 
-    with pytest.raises(DeviceLogicError):
-        await base_hub.add_device(device1)
+    assert await base_hub.add_device(device1) is device1
 
     await base_hub.remove_device(device1)
     assert len(base_hub) == 1
 
-    with pytest.raises(DeviceLogicError):
-        await base_hub.remove_device(device1)
+    assert await base_hub.remove_device(device1) is None
 
     await base_hub.remove_all_devices()
     assert len(base_hub) == 0
@@ -91,13 +90,12 @@ async def test_base_hub_add_remove(base_hub):
 @pytest.mark.asyncio
 async def test_base_hub_getters(base_hub):
     """Test getting devices by ID or context."""
+
     device = MockDevice("sn_test", "ctx_test")
     await base_hub.add_device(device)
 
     assert base_hub.get_device_by_identifier("sn_test") == device
-
-    with pytest.raises(DeviceLogicError):
-        base_hub.get_device_by_identifier("unknown_sn")
+    assert base_hub.get_device_by_identifier("unknown_sn") is None
 
 
 @pytest.mark.asyncio
@@ -174,8 +172,7 @@ async def test_serial_hub_discover_single_device(
     await serial_hub.discover_and_add_single_device()
     assert 3 in serial_hub.used_addresses
 
-    with pytest.raises(DeviceLogicError):
-        await serial_hub.discover_and_add_single_device()
+    assert await serial_hub.discover_and_add_single_device() is None
 
     mock_get_details.side_effect = DeviceConnectionError()
     with pytest.raises(DeviceConnectionError):
@@ -191,14 +188,12 @@ async def test_serial_hub_remove_and_get_by_address(serial_hub):
 
     assert serial_hub.get_device_by_address(10) == device
 
-    with pytest.raises(DeviceLogicError):
-        serial_hub.get_device_by_address(99)
+    assert serial_hub.get_device_by_address(99) is None
 
     serial_hub.remove_device_by_address(10)
     assert len(serial_hub) == 0
 
-    with pytest.raises(DeviceLogicError):
-        serial_hub.remove_device_by_address(10)
+    assert serial_hub.remove_device_by_address(10) is None
 
 
 @pytest.mark.asyncio
@@ -270,7 +265,11 @@ async def test_network_hub_discover_devices(
     existing_mock.api_client.ip_address = "10.0.0.1"
     await network_hub.add_device(existing_mock)
 
-    mock_discover.return_value = ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
+    mock_discover.return_value = [
+        DiscoveredDevice("10.0.0.1", "one", "here"),
+        DiscoveredDevice("10.0.0.2", "two", "there"),
+        DiscoveredDevice("10.0.0.3", "three", "somewhere"),
+    ]
 
     async def mock_create_effect(ip, **kwargs):
         if ip == "10.0.0.3":
@@ -290,7 +289,11 @@ async def test_network_hub_discover_devices_raises_cancelled_error(
 ):
     """Test network discovery raises asyncio.CancelledError."""
 
-    mock_discover.return_value = ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
+    mock_discover.return_value = [
+        DiscoveredDevice("10.0.0.1", "one", "here"),
+        DiscoveredDevice("10.0.0.2", "two", "there"),
+        DiscoveredDevice("10.0.0.3", "three", "somewhere"),
+    ]
     mock_create_add.side_effect = asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
@@ -306,15 +309,11 @@ async def test_network_hub_get_and_remove_by_ip(network_hub):
     await network_hub.add_device(device)
 
     assert network_hub.get_device_by_ip("10.10.10.10") == device
-
-    with pytest.raises(DeviceLogicError):
-        network_hub.get_device_by_ip("9.9.9.9")
+    assert network_hub.get_device_by_ip("9.9.9.9") is None
 
     network_hub.remove_device_by_ip("10.10.10.10")
     assert len(network_hub) == 0
-
-    with pytest.raises(DeviceLogicError):
-        network_hub.remove_device_by_ip("10.10.10.10")
+    assert network_hub.remove_device_by_ip("10.10.10.10") is None
 
 
 @pytest.fixture
@@ -326,11 +325,11 @@ def spinel_hub():
 @pytest.mark.asyncio
 async def test_spinel_hub_context_manager(spinel_hub):
     """Test context manager wipes all devices on exit."""
+
     device = MockDevice("sn", "ctx", host="10.0.0.1")
     await spinel_hub.add_device(device)
 
-    with pytest.raises(DeviceLogicError):
-        await spinel_hub.add_device(device)
+    assert await spinel_hub.add_device(device) == device
 
     async with spinel_hub as sh:
         assert len(sh) == 1
@@ -405,8 +404,7 @@ async def test_spinel_hub_remove_device(spinel_hub):
     await spinel_hub.add_device(device)
 
     await spinel_hub.remove_device(device)
-    with pytest.raises(DeviceLogicError):
-        await spinel_hub.remove_device(device)
+    assert await spinel_hub.remove_device(device) is None
 
     device.api_client.close.assert_called_once()
     assert len(spinel_hub) == 0

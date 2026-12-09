@@ -12,6 +12,7 @@ from aiopapouch.discovery import (
     ACTIVE_DISCOVERY_TIMEOUT,
     MAGIC_PACKET,
     TARGET_PORT,
+    DiscoveredDevice,
     PapouchDiscoveryProtocol,
     async_discover_papouch_devices,
 )
@@ -21,6 +22,7 @@ from aiopapouch.exceptions import DeviceAuthError, DeviceConnectionError
 @pytest.fixture
 def mock_udp_discovery(mocker) -> MagicMock:
     """Mock discovery UDP protocol."""
+
     mock_protocol = MagicMock()
     mock_protocol.discovered_ips = {}
 
@@ -37,23 +39,49 @@ def mock_udp_discovery(mocker) -> MagicMock:
 @pytest.mark.parametrize(
     "discovered_ips, client_behavior, expected_results",
     [
-        (["192.168.1.50"], [("TME", "Store")], {"192.168.1.50": ("TME", "Store")}),
-        (["192.168.1.50"], [("UNSUPPORTED", "Store")], {}),
-        (["192.168.1.50"], [("TME", "")], {"192.168.1.50": ("TME", UNKNOWN_LOCATION)}),
-        ([], [], {}),
-        (["192.168.1.50", "192.168.1.51"], [(None, None), (None, None)], {}),
+        (
+            ["192.168.1.50"],
+            [("TME", "Store")],
+            [
+                DiscoveredDevice(
+                    ip_address="192.168.1.50", device_name="TME", location="Store"
+                )
+            ],
+        ),
+        (["192.168.1.50"], [("UNSUPPORTED", "Store")], []),
+        (
+            ["192.168.1.50"],
+            [("TME", "")],
+            [
+                DiscoveredDevice(
+                    ip_address="192.168.1.50",
+                    device_name="TME",
+                    location=UNKNOWN_LOCATION,
+                )
+            ],
+        ),
+        ([], [], []),
+        (["192.168.1.50", "192.168.1.51"], [(None, None), (None, None)], []),
         (
             ["192.168.1.50", "192.168.1.51"],
             [("TME", "Store"), (None, None)],
-            {"192.168.1.50": ("TME", "Store")},
+            [
+                DiscoveredDevice(
+                    ip_address="192.168.1.50", device_name="TME", location="Store"
+                )
+            ],
         ),
-        ([], [("TME", "Store"), (None, None)], {}),
-        (["192.168.1.50"], DeviceConnectionError, {}),
-        (["192.168.1.50"], DeviceAuthError, {}),
+        ([], [("TME", "Store"), (None, None)], []),
+        (["192.168.1.50"], DeviceConnectionError, []),
+        (["192.168.1.50"], DeviceAuthError, []),
         (
             ["192.168.1.50", "192.168.1.51"],
             [DeviceConnectionError, ("TME", "Store")],
-            {"192.168.1.51": ("TME", "Store")},
+            [
+                DiscoveredDevice(
+                    ip_address="192.168.1.51", device_name="TME", location="Store"
+                )
+            ],
         ),
     ],
 )
@@ -73,7 +101,7 @@ async def test_async_discovery_network(
     mocker.patch("aiopapouch.discovery.PapouchHTTPClient", return_value=mock_client)
 
     session = AsyncMock()
-    results = await async_discover_papouch_devices(session, ConnectionType.NETWORK)
+    results = await async_discover_papouch_devices(session)
     assert results == expected_results
 
 
@@ -87,10 +115,18 @@ async def test_async_discovery_network(
                 ("EDGAR", UNKNOWN_LOCATION),
                 ("UNSUPPORTED_CONVERTER", UNKNOWN_LOCATION),
             ],
-            {
-                "192.168.1.50": ("Gnome", UNKNOWN_LOCATION),
-                "192.168.1.51": ("EDGAR", UNKNOWN_LOCATION),
-            },
+            [
+                DiscoveredDevice(
+                    ip_address="192.168.1.50",
+                    device_name="Gnome",
+                    location=UNKNOWN_LOCATION,
+                ),
+                DiscoveredDevice(
+                    ip_address="192.168.1.51",
+                    device_name="EDGAR",
+                    location=UNKNOWN_LOCATION,
+                ),
+            ],
             ConverterConfiguration(name="Gnome", location=UNKNOWN_LOCATION),
         ),
     ],
@@ -141,7 +177,7 @@ async def test_async_discovery_network_hub_converter_none(
     session = AsyncMock()
     results = await async_discover_papouch_devices(session, ConnectionType.NETWORK_HUB)
 
-    assert results == {}
+    assert results == []
 
 
 async def test_async_discovery_timeout_exception(
@@ -164,7 +200,7 @@ async def test_async_discovery_timeout_exception(
     session = AsyncMock()
     results = await async_discover_papouch_devices(session, ConnectionType.NETWORK)
 
-    assert results == {}
+    assert results == []
 
 
 def test_papouch_discovery_protocol():

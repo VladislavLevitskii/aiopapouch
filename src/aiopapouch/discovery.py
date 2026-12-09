@@ -5,6 +5,7 @@ Note that it doesn't return instances of the devices but rather their informatio
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import cast, override
 
 from aiohttp import ClientSession
@@ -21,6 +22,15 @@ TARGET_PORT = 30718
 SEMAPHORE_COUNTER = 5
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class DiscoveredDevice:
+    """Data class for discovered device."""
+
+    ip_address: str
+    device_name: str
+    location: str
 
 
 class PapouchDiscoveryProtocol(asyncio.DatagramProtocol):
@@ -48,11 +58,12 @@ class PapouchDiscoveryProtocol(asyncio.DatagramProtocol):
 
 async def _get_device_info(
     session: ClientSession, ip_address: str, connection_type: ConnectionType
-) -> tuple[str, str] | None:
-    """Return tuple (location, name) of the device.
+) -> DiscoveredDevice | None:
+    """Return DiscoveredDevice.
 
     If it is an unsupported device the function returns None.
     """
+
     client = PapouchHTTPClient(ip_address, session)
 
     try:
@@ -62,7 +73,9 @@ async def _get_device_info(
         if connection_type == ConnectionType.NETWORK_HUB:
             _LOGGER.debug("Trying to connect GNOME")
             if converter := await async_setup_converter_gnome(client):
-                return (converter.conf.name, converter.conf.location)
+                return DiscoveredDevice(
+                    ip_address, converter.conf.name, converter.conf.location
+                )
 
         return None
 
@@ -80,21 +93,20 @@ async def _get_device_info(
     if device_location == "":
         device_location = UNKNOWN_LOCATION
 
-    return (device_name, device_location)
+    return DiscoveredDevice(ip_address, device_name, device_location)
 
 
 async def async_discover_papouch_devices(
     session: ClientSession, connection_type: ConnectionType = ConnectionType.NETWORK
-) -> dict[str, tuple[str, str]]:
+) -> list[DiscoveredDevice]:
     """Broadcast discovery request and return a dictionary of discovered devices.
 
     Creates semaphore preventing network congestion and fail-safe timeout that
     will destroy the session afterwards.
 
-    Return:
-        A dictionary mapping IP addresses to a tuple containing (location, name)
-
+    Return list of DiscoveredDevice
     """
+
     loop = asyncio.get_running_loop()
 
     transport, protocol = await loop.create_datagram_endpoint(
@@ -109,14 +121,14 @@ async def async_discover_papouch_devices(
     raw_ips = list(protocol.discovered_ips)
     semaphore = asyncio.Semaphore(SEMAPHORE_COUNTER)
 
-    async def _safe_check(ip: str) -> tuple[str, tuple[str, str] | None]:
+    async def _safe_check(ip: str) -> DiscoveredDevice | None:
         async with semaphore:
             try:
                 async with asyncio.timeout(ACTIVE_DISCOVERY_TIMEOUT):
-                    data = await _get_device_info(session, ip, connection_type)
-                    return (ip, data)
+                    device = await _get_device_info(session, ip, connection_type)
+                    return device
             except TimeoutError:
-                return (ip, None)
+                return None
 
     results = await asyncio.gather(*[_safe_check(ip) for ip in raw_ips])
-    return {ip: data for ip, data in results if data is not None}
+    return [device for device in results if device is not None]
